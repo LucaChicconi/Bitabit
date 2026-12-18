@@ -33,8 +33,9 @@
   <!-- ============ MAP VIEW ============ -->
   <div id="view-map" class="view on">
     <div class="intro">
-      <h2>Tu recorrido</h2>
+      <h2>TDA - Algo 3</h2>
       <p>Completá temas para ganar <b style="color:var(--bit)">Bits</b>. Cada tema se abre pasando su <b style="color:var(--avail)">Pase Bit</b>: un desafío corto que repasa lo necesario para entrar. Tu progreso se guarda en este navegador.</p>
+      <p>La idea es que no hagas trampa sino para que te anotaste master</p>
     </div>
     <div id="mapContent"></div>
   </div>
@@ -74,7 +75,7 @@ function resetAll(){if(confirm('¿Reiniciar todo el progreso (Bits y temas)?')){
 const GROUPS=['Fundamentos','1º Parcial','2º Parcial'];
 const TOPICS={
   'fund-ind':{t:'Inducción, Recursión y Recurrencias',g:'Fundamentos',sub:'La caja de herramientas de toda la materia',pre:[],free:true,ready:true},
-  'fund-demo':{t:'Demostrar correctitud de recursivos',g:'Fundamentos',sub:'El molde para probar que una función recursiva anda',pre:['fund-ind'],free:true,ready:true},
+  'fund-demo':{t:'Demostrar correctitud de algoritmos recursivos',g:'Fundamentos',sub:'El molde para probar que una función recursiva anda',pre:['fund-ind'],free:true,ready:true},
   'dyc':{t:'Divide & Conquer',g:'1º Parcial',sub:'Partir, resolver, combinar',pre:['fund-ind'],ready:true},
   'bt':{t:'Backtracking',g:'1º Parcial',sub:'Explorar todas las opciones con podas',pre:['dyc','fund-demo'],ready:false},
   'pd-td':{t:'PD: Top-Down',g:'1º Parcial',sub:'Backtracking + memoización',pre:['bt'],ready:false},

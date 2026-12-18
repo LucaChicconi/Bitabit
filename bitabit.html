@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BitaBit — Técnicas de Diseño de Algoritmos</title>
+<!-- Estilo Sakura Chroma; las fuentes se cargan desde fonts/ (ver bitabit.css) -->
+<link rel="stylesheet" href="bitabit.css">
+</head>
+<body>
+<header>
+  <div class="logo" onclick="go('map')">
+    <!-- logo: un grafo chiquito (aristas en tinta, nodos cuadrados de colores) -->
+    <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+      <g class="edges">
+        <line x1="6" y1="6" x2="18" y2="18"/><line x1="30" y1="5" x2="18" y2="18"/>
+        <line x1="18" y1="18" x2="6" y2="30"/><line x1="30" y1="5" x2="30" y2="30"/>
+        <line x1="6" y1="30" x2="30" y2="30"/>
+      </g>
+      <rect class="n1" x="2" y="2" width="8" height="8"/><rect class="n2" x="26" y="1" width="8" height="8"/>
+      <rect class="n3" x="13" y="13" width="10" height="10"/><rect class="n4" x="2" y="26" width="8" height="8"/>
+      <rect class="n5" x="26" y="26" width="8" height="8"/>
+    </svg>
+    <div><h1><b>Bita</b>Bit</h1><small>TÉCNICAS DE DISEÑO DE ALGORITMOS</small></div>
+  </div>
+  <div class="spacer"></div>
+  <div class="stat bits">Bits <b id="bitCount">0</b> <span class="coin"></span></div>
+  <div class="stat prog">Progreso <b id="progCount">0%</b></div>
+  <button class="btn ghost" onclick="go('map')">Mapa</button>
+</header>
+
+<main>
+  <!-- ============ MAP VIEW ============ -->
+  <div id="view-map" class="view on">
+    <div class="intro">
+      <h2>Tu recorrido</h2>
+      <p>Completá temas para ganar <b style="color:var(--bit)">Bits</b>. Cada tema se abre pasando su <b style="color:var(--avail)">Pase Bit</b>: un desafío corto que repasa lo necesario para entrar. Tu progreso se guarda en este navegador.</p>
+    </div>
+    <div id="mapContent"></div>
+  </div>
+
+  <!-- ============ TOPIC VIEW ============ -->
+  <div id="view-topic" class="view">
+    <div class="crumbs" id="crumbs"></div>
+    <div id="topicContent"></div>
+  </div>
+</main>
+
+<!-- Pase Bit modal -->
+<div class="modal" id="paseModal">
+  <div class="modalbox" id="paseBox"></div>
+</div>
+
+<div class="toast" id="toast"><span class="coin"></span><span id="toastMsg"></span></div>
+
+<footer>
+  BitaBit · prototipo · <button class="foot-reset" onclick="resetAll()">reiniciar progreso</button>
+</footer>
+
+<script>
+/* =========================================================
+   STATE  (persisted in localStorage)
+========================================================= */
+const SKEY='bitabit.v1';
+let S=load();
+function load(){try{return JSON.parse(localStorage.getItem(SKEY))||fresh()}catch(e){return fresh()}}
+function fresh(){return{bits:0,completed:{},unlocked:{}}}
+function save(){localStorage.setItem(SKEY,JSON.stringify(S))}
+function resetAll(){if(confirm('¿Reiniciar todo el progreso (Bits y temas)?')){S=fresh();save();renderMap();go('map');syncHud()}}
+
+/* =========================================================
+   TOPIC GRAPH
+========================================================= */
+const GROUPS=['Fundamentos','1º Parcial','2º Parcial'];
+const TOPICS={
+  'fund-ind':{t:'Inducción, Recursión y Recurrencias',g:'Fundamentos',sub:'La caja de herramientas de toda la materia',pre:[],free:true,ready:true},
+  'fund-demo':{t:'Demostrar correctitud de recursivos',g:'Fundamentos',sub:'El molde para probar que una función recursiva anda',pre:['fund-ind'],free:true,ready:true},
+  'dyc':{t:'Divide & Conquer',g:'1º Parcial',sub:'Partir, resolver, combinar',pre:['fund-ind'],ready:true},
+  'bt':{t:'Backtracking',g:'1º Parcial',sub:'Explorar todas las opciones con podas',pre:['dyc','fund-demo'],ready:false},
+  'pd-td':{t:'PD: Top-Down',g:'1º Parcial',sub:'Backtracking + memoización',pre:['bt'],ready:false},
+  'pd-bu':{t:'PD: Bottom-Up y Reconstrucción',g:'1º Parcial',sub:'Llenar tablas y recuperar la solución',pre:['pd-td'],ready:false},
+  'greedy':{t:'Greedy',g:'1º Parcial',sub:'Elegir lo mejor localmente (y demostrarlo)',pre:['pd-td'],ready:false},
+  'g-repr':{t:'Grafos: Representación',g:'2º Parcial',sub:'Listas vs. matriz de adyacencia',pre:['fund-ind'],ready:false},
+  'g-rec':{t:'Grafos: Recorridos (DFS/BFS)',g:'2º Parcial',sub:'Explorar un grafo en orden',pre:['g-repr'],ready:false},
+  'agm':{t:'AGM: Prim + Kruskal',g:'2º Parcial',sub:'Árbol generador mínimo',pre:['g-rec'],ready:false},
+  'dij':{t:'Dijkstra / Bellman-Ford',g:'2º Parcial',sub:'Camino mínimo de uno a todos',pre:['g-rec','pd-td'],ready:false},
+  'floyd':{t:'Floyd y DAGs',g:'2º Parcial',sub:'Todos a todos y caminos en DAGs',pre:['dij'],ready:false},
+  'flujo':{t:'Flujo',g:'2º Parcial',sub:'Flujo máximo y corte mínimo',pre:['g-rec'],ready:false},
+};
+const EARN=100;
+
+function statusOf(id){
+  const tp=TOPICS[id];
+  if(S.completed[id])return'completed';
+  // Se entra al tema por cualquiera de las dos vías:
+  // (a) prerrequisitos aprobados (autoevaluación) o (b) Pase Bit aprobado.
+  if(tp.free||S.unlocked[id])return'unlocked';
+  const ok=tp.pre.every(p=>S.completed[p]);
+  return ok?'unlocked':'available';
+}
+function progressPct(){
+  const ready=Object.keys(TOPICS).filter(id=>TOPICS[id].ready);
+  const done=ready.filter(id=>S.completed[id]).length;
+  return Math.round(done/ready.length*100);
+}
+function syncHud(){document.getElementById('bitCount').textContent=S.bits;
+  document.getElementById('progCount').textContent=progressPct()+'%';}
+
+/* =========================================================
+   MAP RENDER
+========================================================= */
+const BADGE={completed:'✓ DOMINADO',unlocked:'ABIERTO',available:'PASE BIT'};
+function renderMap(){
+  const host=document.getElementById('mapContent');host.innerHTML='';
+  GROUPS.forEach(g=>{
+    const lbl=document.createElement('div');lbl.className='grouplabel';lbl.textContent=g;host.appendChild(lbl);
+    const wrap=document.createElement('div');
+    const ids=Object.keys(TOPICS).filter(id=>TOPICS[id].g===g);
+    wrap.className=g==='Fundamentos'?'':'cols-single';
+    const grid=document.createElement('div');grid.className=g==='Fundamentos'?'cols':'cols';
+    ids.forEach(id=>grid.appendChild(nodeEl(id)));
+    host.appendChild(grid);
+  });
+  syncHud();
+}
+function nodeEl(id){
+  const tp=TOPICS[id],st=statusOf(id);
+  const el=document.createElement('div');
+  el.className='node '+st+(tp.ready?'':' soon');
+  const falta=tp.pre.filter(p=>!S.completed[p]).map(p=>TOPICS[p].t.split(':')[0]).join(' · ');
+  const reqTxt=!tp.pre.length?'Punto de partida'
+    :st==='available'?'Rendí el Pase Bit o aprobá: '+falta
+    :'Requiere: '+tp.pre.map(p=>TOPICS[p].t.split(':')[0]).join(' · ');
+  el.innerHTML=`
+    <div class="top">
+      <h3>${tp.t}</h3>
+      <span class="badge">${tp.ready?BADGE[st]:'EN CONSTRUCCIÓN'}</span>
+    </div>
+    <div class="sub">${tp.sub}</div>
+    <div class="reqs">${tp.ready?reqTxt:'Disponible en una próxima versión'}</div>
+    ${tp.ready?'':'<div class="ribbon">SOON</div>'}`;
+  if(tp.ready){
+    el.onclick=()=>handleNode(id,st);
+  }
+  return el;
+}
+function handleNode(id,st){
+  if(st==='available'){
+    if(!PASE[id]){
+      const falta=TOPICS[id].pre.filter(p=>!S.completed[p]).map(p=>TOPICS[p].t.split(':')[0]).join(', ');
+      toast('Pase Bit en preparación. Por ahora, aprobá: '+falta);return;
+    }
+    openPaseBit(id);return;
+  }
+  openTopic(id); // unlocked or completed
+}
+
+/* =========================================================
+   PASE BIT  (gate challenge)
+========================================================= */
+const PASE={
+  dyc:{
+    reviews:'Fundamentos — recursión y recurrencias',
+    q:[
+      {t:'En una función recursiva, ¿qué es el <b>caso base</b>?',
+       o:['El caso más chico que se resuelve sin volver a llamarse','La llamada recursiva principal','El peor caso de complejidad','El valor que devuelve siempre la función'],a:0},
+      {t:'¿Qué complejidad tiene la recurrencia <span class="math">T(n)=T(n−1)+O(1)</span>?',
+       o:['Θ(log n)','Θ(n)','Θ(n²)','Θ(2ⁿ)'],a:1},
+      {t:'Una demostración <b>por inducción</b> necesita probar...',
+       o:['Solo un caso particular grande','El caso base y el paso inductivo (asumiendo n, probar n+1)','Que el algoritmo corre rápido','Únicamente el caso base'],a:1},
+    ]
+  }
+};
+let paseCtx=null;
+function openPaseBit(id){
+  paseCtx={id,sel:{}};
+  const p=PASE[id];const box=document.getElementById('paseBox');
+  box.innerHTML=`
+    <h2><span class="pbtag">PASE BIT</span> ${TOPICS[id].t}</h2>
+    <p class="lead">Repaso de <b>${p.reviews}</b>. Respondé bien las ${p.q.length} para desbloquear el tema. Si tu progreso se borró, podés volver a pasarlo cuando quieras.</p>
+    <div class="quiz" id="paseQuiz"></div>
+    <div class="quizbar">
+      <button class="btn" id="paseSubmit">Verificar</button>
+      <button class="btn ghost" onclick="closePase()">Cancelar</button>
+      <span id="paseFb" style="font-family:var(--mono);font-size:13px"></span>
+    </div>`;
+  const q=document.getElementById('paseQuiz');
+  p.q.forEach((item,i)=>q.appendChild(qEl(item,i,paseCtx)));
+  document.getElementById('paseSubmit').onclick=()=>gradePase(id);
+  document.getElementById('paseModal').classList.add('on');
+}
+function closePase(){document.getElementById('paseModal').classList.remove('on');paseCtx=null;}
+function gradePase(id){
+  const p=PASE[id];let ok=0;
+  p.q.forEach((item,i)=>{
+    const sel=paseCtx.sel[i];
+    const opts=document.querySelectorAll('#paseQuiz .q'+i+' .opt');
+    opts.forEach((o,k)=>{o.classList.remove('correct','wrong');
+      if(k===item.a)o.classList.add('correct');
+      if(k===sel&&sel!==item.a)o.classList.add('wrong');});
+    if(sel===item.a)ok++;
+  });
+  const fb=document.getElementById('paseFb');
+  if(ok===p.q.length){
+    fb.style.color='var(--accent)';fb.textContent='¡Pase Bit superado! Desbloqueando…';
+    S.unlocked[id]=true;save();
+    setTimeout(()=>{closePase();renderMap();openTopic(id);toast('🔓 '+TOPICS[id].t.split(':')[0]+' desbloqueado');},750);
+  }else{
+    fb.style.color='var(--danger)';fb.textContent='Faltan '+(p.q.length-ok)+'. Revisá lo marcado y reintentá.';
+  }
+}
+
+/* =========================================================
+   QUIZ element (shared by Pase Bit & autoevaluación)
+========================================================= */
+function qEl(item,i,ctx){
+  const d=document.createElement('div');d.className='q q'+i;
+  d.innerHTML='<div class="qt">'+(i+1)+'. '+item.t+'</div>';
+  item.o.forEach((txt,k)=>{
+    const o=document.createElement('div');o.className='opt';o.innerHTML=txt;
+    o.onclick=()=>{
+      if(ctx.locked)return;
+      d.querySelectorAll('.opt').forEach(x=>x.classList.remove('sel'));
+      o.classList.add('sel');ctx.sel[i]=k;
+    };
+    d.appendChild(o);
+  });
+  return d;
+}
+
+/* =========================================================
+   NAVIGATION
+========================================================= */
+function go(v){document.querySelectorAll('.view').forEach(x=>x.classList.remove('on'));
+  document.getElementById('view-'+v).classList.add('on');window.scrollTo(0,0);}
+function openTopic(id){
+  const html=CONTENT[id]?CONTENT[id]():'<p>Contenido en construcción.</p>';
+  document.getElementById('crumbs').innerHTML='Mapa / '+TOPICS[id].g+' / <b>'+TOPICS[id].t+'</b>';
+  document.getElementById('topicContent').innerHTML=html;
+  go('topic');
+  if(AFTER[id])AFTER[id]();
+}
+
+/* =========================================================
+   AUTOEVALUACIÓN (earns Bits)
+========================================================= */
+function mountQuiz(hostId,topicId,questions){
+  const ctx={sel:{},locked:false};
+  const host=document.getElementById(hostId);
+  const qwrap=document.createElement('div');qwrap.className='quiz';
+  questions.forEach((item,i)=>qwrap.appendChild(qEl(item,i,ctx)));
+  const bar=document.createElement('div');bar.className='quizbar';
+  const already=S.completed[topicId];
+  bar.innerHTML=`<button class="btn" id="qsub-${topicId}">Corregir</button>
+    <span id="qfb-${topicId}" style="font-family:var(--mono);font-size:13px"></span>`;
+  host.appendChild(qwrap);host.appendChild(bar);
+  document.getElementById('qsub-'+topicId).onclick=()=>{
+    let ok=0;
+    questions.forEach((item,i)=>{
+      const sel=ctx.sel[i];
+      const opts=qwrap.querySelectorAll('.q'+i+' .opt');
+      opts.forEach((o,k)=>{o.classList.remove('correct','wrong');
+        if(k===item.a)o.classList.add('correct');
+        if(k===sel&&sel!==item.a)o.classList.add('wrong');});
+      const fb=qwrap.querySelector('.q'+i+' .fb');
+      if(sel===item.a)ok++;
+    });
+    const fb=document.getElementById('qfb-'+topicId);
+    const pass=ok>=Math.ceil(questions.length*0.7);
+    if(pass){
+      ctx.locked=true;
+      if(!S.completed[topicId]){
+        S.completed[topicId]=true;S.bits+=EARN;save();syncHud();
+        toast('+'+EARN+' Bits · '+TOPICS[topicId].t.split(':')[0]+' dominado');
+      }
+      fb.style.color='var(--accent)';
+      fb.textContent='¡Aprobado! '+ok+'/'+questions.length+(already?' (ya tenías los Bits)':'');
+    }else{
+      fb.style.color='var(--bit)';
+      fb.textContent=ok+'/'+questions.length+' — necesitás '+Math.ceil(questions.length*0.7)+'. Repasá y reintentá.';
+    }
+  };
+}
+
+/* =========================================================
+   TOAST
+========================================================= */
+let toastT=null;
+function toast(msg){const t=document.getElementById('toast');document.getElementById('toastMsg').textContent=msg;
+  t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2600);}
+
+/* =========================================================
+   CONTENT  (fichas)
+========================================================= */
+const CONTENT={}, AFTER={};
+
+/* ---------- Fundamentos: inducción ---------- */
+CONTENT['fund-ind']=()=>`
+  <div class="fichahead"><h2>Inducción, Recursión y Recurrencias</h2></div>
+  <div class="oneliner">Las tres herramientas que vas a usar en <i>toda</i> la materia: inducción para demostrar, recursión para resolver, recurrencias para medir el costo.</div>
+
+  <section class="block"><h3><span class="n">1</span>Inducción</h3>
+    <div class="card">Para probar que una propiedad P(n) vale para todo n, alcanza con:
+      <ul class="clean">
+        <li><b>Caso base:</b> P vale para el n más chico (p. ej. n=0 o n=1).</li>
+        <li><b>Paso inductivo:</b> asumiendo que P(n) vale (<span class="pill">hipótesis inductiva</span>), probar que P(n+1) también.</li>
+      </ul>
+      La <b>inducción fuerte</b> asume P para <i>todos</i> los valores &lt; n (útil cuando la recursión parte en mitades).</div>
+  </section>
+
+  <section class="block"><h3><span class="n">2</span>Recursión</h3>
+    <div class="card">Una función que se llama a sí misma sobre una entrada más chica, con un caso base que corta la cadena. Fibonacci es el ejemplo clásico:
+      <pre><span class="kw">def</span> <span class="fn">fib</span>(n):
+    <span class="kw">if</span> n &lt;= 1: <span class="kw">return</span> n   <span class="cm"># caso base</span>
+    <span class="kw">return</span> fib(n-1) + fib(n-2)</pre></div>
+  </section>
+
+  <section class="block"><h3><span class="n">3</span>Recurrencias</h3>
+    <div class="card">Una ecuación que expresa el costo T(n) en función de entradas menores. Tres formas de resolverlas:
+      <ul class="clean">
+        <li><b>Desenrollar</b> (expandir término a término y buscar el patrón).</li>
+        <li><b>Árbol de recursión</b> (sumar el trabajo por nivel).</li>
+        <li><b>Teorema Maestro</b> (receta directa para <span class="math">T(n)=a·T(n/b)+f(n)</span>) — lo vas a ver en Divide &amp; Conquer.</li>
+      </ul>
+      Ejemplos rápidos: <span class="math">T(n)=T(n−1)+1 → Θ(n)</span>, &nbsp; <span class="math">T(n)=T(n/2)+1 → Θ(log n)</span>, &nbsp; <span class="math">T(n)=2T(n−1) → Θ(2ⁿ)</span>.</div>
+  </section>
+
+  <section class="block warn"><h3><span class="n">!</span>Errores comunes</h3>
+    <div class="card"><ul class="clean">
+      <li>Olvidar el caso base (recursión infinita).</li>
+      <li>En el paso inductivo, usar lo que querés probar como si ya lo supieras (circularidad).</li>
+      <li>Confundir T(n−1) con T(n/2): restar no es lo mismo que dividir, y dan complejidades muy distintas.</li>
+    </ul></div>
+  </section>
+
+  <section class="block"><h3><span class="n">✓</span>Autoevaluación</h3>
+    <div class="card" id="quiz-fund-ind"></div>
+  </section>`;
+AFTER['fund-ind']=()=>mountQuiz('quiz-fund-ind','fund-ind',[
+  {t:'¿Qué asume la <b>inducción fuerte</b> en el paso inductivo?',o:['Solo P(n−1)','P para todos los valores menores que n','Nada, solo el caso base','El caso peor'],a:1},
+  {t:'<span class="math">T(n)=T(n/2)+O(1)</span> es...',o:['Θ(n)','Θ(log n)','Θ(n log n)','Θ(2ⁿ)'],a:1},
+  {t:'El <b>caso base</b> de una recursión sirve para...',o:['Cortar la cadena de llamadas','Hacerla más rápida','Calcular la complejidad','Nada, es opcional'],a:0},
+]);
+
+/* ---------- Fundamentos: demostraciones ---------- */
+CONTENT['fund-demo']=()=>`
+  <div class="fichahead"><h2>Demostrar correctitud de recursivos</h2></div>
+  <div class="oneliner">El molde que casi nunca te explican bien y que más cuesta en el parcial: cómo probar que una función recursiva hace lo que dice.</div>
+
+  <section class="block"><h3><span class="n">1</span>La receta</h3>
+    <ol class="steps">
+      <li><b>Enunciá la semántica:</b> qué devuelve la función, de forma precisa. A veces hay que <i>fortalecerla</i> (probar algo más general para que la inducción cierre).</li>
+      <li><b>Elegí el parámetro que decrece</b> en cada llamada: tamaño n, suma i+j, longitud de un prefijo…</li>
+      <li><b>Caso base:</b> mostrá que la función devuelve lo correcto en el caso más chico.</li>
+      <li><b>Paso inductivo:</b> asumí (HI) que las <i>llamadas recursivas</i> devuelven lo correcto, y mostrá que combinarlas da el resultado correcto.</li>
+    </ol>
+  </section>
+
+  <section class="block"><h3><span class="n">2</span>Dos moldes del apunte</h3>
+    <div class="card">
+      <p><b>Molde A — contar por backtracking</b> (contar permutaciones): inducción sobre la <b>longitud del prefijo</b> en orden <i>descendente</i>. Clave: fortalecer a “cuenta las que tienen prefijo <code>p</code>”.</p>
+      <p><b>Molde B — optimización recursiva</b> (camino de suma mínima en grilla): inducción sobre <b>i+j</b>; tratar el fuera de borde con <span class="math">∞</span> (neutro del mínimo) y razonar “¿cuál es la anteúltima casilla?”.</p>
+    </div>
+  </section>
+
+  <section class="block warn"><h3><span class="n">!</span>Errores comunes</h3>
+    <div class="card"><ul class="clean">
+      <li>No fortalecer la hipótesis cuando hace falta (la inducción “no cierra” y te frustrás sin saber por qué).</li>
+      <li>Hacer inducción sobre el parámetro equivocado (uno que no decrece en todas las llamadas).</li>
+      <li>Olvidar justificar que “esas son las únicas posibilidades” antes de tomar el mínimo/máximo.</li>
+    </ul></div>
+  </section>
+
+  <section class="block"><h3><span class="n">✓</span>Autoevaluación</h3>
+    <div class="card" id="quiz-fund-demo"></div>
+  </section>`;
+AFTER['fund-demo']=()=>mountQuiz('quiz-fund-demo','fund-demo',[
+  {t:'“Fortalecer la hipótesis inductiva” significa...',o:['Probar algo más general para que la inducción cierre','Usar más memoria','Agregar más casos base','Probar solo el caso fácil'],a:0},
+  {t:'Para demostrar una recurrencia tipo grilla f(i,j), ¿sobre qué conviene hacer inducción?',o:['Sobre i solamente','Sobre i+j','Sobre el valor de A[i][j]','No se puede por inducción'],a:1},
+  {t:'En el paso inductivo asumimos como HI que...',o:['El caso base es falso','Las llamadas recursivas ya devuelven lo correcto','El algoritmo es rápido','La entrada está ordenada'],a:1},
+]);
+
+/* ---------- Divide & Conquer (full) ---------- */
+CONTENT['dyc']=()=>`
+  <div class="fichahead"><h2>Divide &amp; Conquer</h2></div>
+  <div class="oneliner">Partí el problema en subproblemas más chicos <i>del mismo tipo</i>, resolvelos por recursión, y combiná sus resultados.</div>
+
+  <section class="block"><h3><span class="n">1</span>¿Cuándo lo uso?</h3>
+    <div class="card">Señales de que un problema pide Divide &amp; Conquer:
+      <ul class="clean">
+        <li>Se parte <b>naturalmente en mitades</b> o partes independientes.</li>
+        <li>Hay estructura ordenada o recursiva: arreglos ordenados, árboles, potencias.</li>
+        <li>Buscás bajar de <span class="math">O(n²)</span> a <span class="math">O(n log n)</span>, o de <span class="math">O(n)</span> a <span class="math">O(log n)</span>.</li>
+        <li><b>Clave:</b> los subproblemas <u>no se solapan</u>. Si se repiten, es <span class="pill">Programación Dinámica</span>, no D&amp;C.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="block"><h3><span class="n">2</span>La técnica, en 3 pasos</h3>
+    <ol class="steps">
+      <li><b>Divide:</b> dividí la entrada en <code>a</code> subproblemas de tamaño <code>n/b</code>.</li>
+      <li><b>Conquer:</b> resolvé cada subproblema recursivamente, hasta un caso base trivial.</li>
+      <li><b>Combine:</b> uní las soluciones parciales en la solución del problema original.</li>
+    </ol>
+  </section>
+
+  <section class="block"><h3><span class="n">3</span>Ejemplo resuelto: MergeSort</h3>
+    <div class="card" style="margin-bottom:12px">
+      <b>Divide</b> el arreglo al medio · <b>Conquer</b> ordena cada mitad recursivamente · <b>Combine</b> intercala (merge) dos mitades ordenadas en <span class="math">O(n)</span>.
+    </div>
+    <div class="arrowlbl">▼ dividir &nbsp;·&nbsp; ▲ combinar</div>
+    <div class="viz" id="msViz"></div>
+    <div class="vizcap" id="msCap"></div>
+    <div class="vizctrl">
+      <button class="btn" id="msPrev">◀ Atrás</button>
+      <button class="btn" id="msNext">Siguiente ▶</button>
+      <button class="btn ghost" id="msReset">↺</button>
+    </div>
+  </section>
+
+  <section class="block"><h3><span class="n">4</span>Correctitud</h3>
+    <div class="card">Inducción sobre el tamaño <code>n</code>. <b>Base:</b> <span class="math">n≤1</span> ya está ordenado. <b>Paso:</b> por HI, las dos mitades quedan bien ordenadas; falta ver que <code>merge</code> de dos arreglos ordenados produce el arreglo ordenado completo (invariante: en cada paso tomamos el menor de los dos frentes). → Este es el <b>Molde B</b> de la ficha de Demostraciones.</div>
+  </section>
+
+  <section class="block"><h3><span class="n">5</span>Complejidad: Teorema Maestro</h3>
+    <div class="card">
+      Para <span class="math">T(n)=a·T(n/b)+f(n)</span> con <span class="math">f(n)=Θ(n^d)</span>, comparás <b>d</b> contra <b>log<sub>b</sub>a</b>:
+      <ul class="clean">
+        <li><span class="math">d &lt; log_b a</span> → <b>Θ(n<sup>log_b a</sup>)</b> &nbsp;<span class="pill">dominan las hojas</span></li>
+        <li><span class="math">d = log_b a</span> → <b>Θ(n<sup>d</sup> log n)</b> &nbsp;<span class="pill">equilibrio</span></li>
+        <li><span class="math">d &gt; log_b a</span> → <b>Θ(n<sup>d</sup>)</b> &nbsp;<span class="pill">domina la raíz</span></li>
+      </ul>
+      MergeSort: <code>a=2, b=2, d=1</code>; como <span class="math">log₂2 = 1 = d</span> → <b>Θ(n log n)</b>.
+      <div style="margin-top:14px">
+        <div style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-bottom:8px">Probalo vos:</div>
+        <div class="calc">
+          <div><label>a (subproblemas)</label><input id="mtA" type="number" value="2" min="1"></div>
+          <div><label>b (factor de división)</label><input id="mtB" type="number" value="2" min="2"></div>
+          <div><label>d &nbsp;(f(n)=nᵈ)</label><input id="mtD" type="number" value="1" min="0" step="0.5"></div>
+        </div>
+        <div class="calcout" id="mtOut"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block warn"><h3><span class="n">!</span>Errores comunes</h3>
+    <div class="card"><ul class="clean">
+      <li>Olvidar el costo del <b>combine</b> al plantear T(n).</li>
+      <li>Confundir con PD: si los subproblemas se repiten, D&amp;C puro recalcula de más.</li>
+      <li>Plantear mal <code>a</code> o <code>b</code> en la recurrencia.</li>
+      <li>No justificar por qué la solución es <i>estrictamente</i> mejor que la trivial (varios ejercicios lo piden explícito).</li>
+      <li>Caso base mal puesto (olvidar <span class="math">n≤1</span>).</li>
+    </ul></div>
+  </section>
+
+  <section class="block"><h3><span class="n">6</span>Ejercicios de la Práctica 1</h3>
+    <div class="card">
+      <div class="ex"><span class="tag"><span class="star">★</span> 1–2</span><span>Identificar divide / conquer / combine en MergeSort y búsqueda binaria.</span></div>
+      <div class="ex"><span class="tag"><span class="star">★</span> 7</span><span><b>El más importante:</b> 12 recurrencias para practicar el Teorema Maestro.</span></div>
+      <div class="ex"><span class="tag"><span class="star">★</span> 8</span><span>Máxima subsecuencia contigua en O(n log n).</span></div>
+      <div class="ex"><span class="tag"><span class="star">★</span> 11</span><span>Contar parejas en desorden (inversiones) modificando MergeSort.</span></div>
+      <div class="ex"><span class="tag"><span class="star">★</span> 10</span><span>Distancia máxima en un árbol binario.</span></div>
+      <div class="ex"><span class="tag">3–6</span><span>Variantes logarítmicas: índice espejo, potencia, máximo en montaña.</span></div>
+      <div class="ex"><span class="tag">16</span><span>L-Tetris: rellenar un tablero con fichas en L.</span></div>
+      <details style="margin-top:12px"><summary>Pista — Ej. 8 (máxima subsecuencia)</summary>
+        <div class="body">Partí el arreglo al medio. El máximo está entero en la izquierda, entero en la derecha, o <b>cruza el centro</b>. Ese tercer caso se calcula en O(n) extendiendo desde el medio hacia ambos lados. Recurrencia: <span class="math">T(n)=2T(n/2)+O(n) → Θ(n log n)</span>.</div></details>
+      <details><summary>Pista — Ej. 11 (inversiones)</summary>
+        <div class="body">Durante el <code>merge</code>, cuando tomás un elemento de la mitad <i>derecha</i> antes que elementos que quedan en la izquierda, cada uno de esos elementos de la izquierda forma una inversión. Contalas ahí mismo: mismo O(n log n) que MergeSort.</div></details>
+    </div>
+  </section>
+
+  <section class="block"><h3><span class="n">✓</span>Autoevaluación</h3>
+    <div class="card" id="quiz-dyc"></div>
+  </section>`;
+
+AFTER['dyc']=()=>{ mergeSortViz(); masterCalc();
+  mountQuiz('quiz-dyc','dyc',[
+    {t:'¿Qué distingue a Divide &amp; Conquer de Programación Dinámica?',o:['D&C usa recursión y PD no','En D&C los subproblemas no se solapan','PD siempre es más lento','No hay diferencia'],a:1},
+    {t:'Para <span class="math">T(n)=2T(n/2)+n</span>, la complejidad es...',o:['Θ(n)','Θ(n log n)','Θ(n²)','Θ(log n)'],a:1},
+    {t:'En MergeSort, ¿qué fase cuesta <span class="math">O(n)</span>?',o:['El divide','El combine (merge)','El caso base','Ninguna'],a:1},
+    {t:'La búsqueda binaria <span class="math">T(n)=T(n/2)+O(1)</span> es...',o:['Θ(log n)','Θ(n)','Θ(n log n)','Θ(1)'],a:0},
+  ]);
+};
+
+/* ----- MergeSort visualization ----- */
+function mergeSortViz(){
+  const ROWS=[
+    {cells:[[5,2,4,7,1,3,2,6]],cap:'Empezamos con el arreglo completo.',merged:false},
+    {cells:[[5,2,4,7],[1,3,2,6]],cap:'DIVIDE: lo partimos en dos mitades.',merged:false},
+    {cells:[[5,2],[4,7],[1,3],[2,6]],cap:'DIVIDE: seguimos partiendo al medio.',merged:false},
+    {cells:[[5],[2],[4],[7],[1],[3],[2],[6]],cap:'Casos base: un arreglo de 1 elemento ya está ordenado.',merged:false},
+    {cells:[[2,5],[4,7],[1,3],[2,6]],cap:'COMBINE: merge de a pares, ya ordenados.',merged:true},
+    {cells:[[2,4,5,7],[1,2,3,6]],cap:'COMBINE: intercalamos las mitades.',merged:true},
+    {cells:[[1,2,2,3,4,5,6,7]],cap:'COMBINE final: arreglo ordenado. ✓',merged:true},
+  ];
+  let step=0;
+  const viz=document.getElementById('msViz'),cap=document.getElementById('msCap');
+  function draw(){
+    viz.innerHTML='';
+    ROWS.forEach((row,ri)=>{
+      const r=document.createElement('div');
+      r.className='msrow'+(row.merged?' merged':'')+(ri<=step?' show':'');
+      row.cells.forEach(grp=>{
+        const g=document.createElement('div');g.className='grp';
+        grp.forEach(v=>{const c=document.createElement('div');c.className='cellv';c.textContent=v;g.appendChild(c);});
+        r.appendChild(g);
+      });
+      viz.appendChild(r);
+    });
+    cap.textContent=ROWS[step].cap;
+  }
+  document.getElementById('msNext').onclick=()=>{if(step<ROWS.length-1){step++;draw();}};
+  document.getElementById('msPrev').onclick=()=>{if(step>0){step--;draw();}};
+  document.getElementById('msReset').onclick=()=>{step=0;draw();};
+  draw();
+}
+
+/* ----- Master Theorem calculator ----- */
+function masterCalc(){
+  const A=document.getElementById('mtA'),B=document.getElementById('mtB'),D=document.getElementById('mtD'),
+        out=document.getElementById('mtOut');
+  function fmt(x){return Number.isInteger(x)?x:(Math.round(x*100)/100);}
+  function calc(){
+    const a=parseFloat(A.value),b=parseFloat(B.value),d=parseFloat(D.value);
+    if(!(a>=1)||!(b>1)||isNaN(d)){out.innerHTML='<span class="case">Ingresá a≥1, b&gt;1, d≥0.</span>';return;}
+    const lb=Math.log(a)/Math.log(b);
+    let res,cs;
+    const eps=1e-9;
+    if(d<lb-eps){res='Θ(n<sup>'+fmt(lb)+'</sup>)';cs='Caso 1: d &lt; log_b a — dominan las hojas.';}
+    else if(Math.abs(d-lb)<=eps){res='Θ(n<sup>'+fmt(d)+'</sup> log n)';cs='Caso 2: d = log_b a — equilibrio.';}
+    else{res='Θ(n<sup>'+fmt(d)+'</sup>)';cs='Caso 3: d &gt; log_b a — domina la raíz.';}
+    out.innerHTML='<span class="case">log<sub>'+fmt(b)+'</sub>'+fmt(a)+' = '+fmt(lb)+' &nbsp;vs&nbsp; d = '+fmt(d)+'</span>'
+      +'<div class="res">'+res+'</div><span class="case">'+cs+'</span>';
+  }
+  [A,B,D].forEach(el=>el.oninput=calc);calc();
+}
+
+/* =========================================================
+   BOOT
+========================================================= */
+renderMap();syncHud();
+
+</script>
+</body>
+</html>
